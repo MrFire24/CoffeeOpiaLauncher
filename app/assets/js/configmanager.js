@@ -568,6 +568,16 @@ exports.ensureJavaConfig = function(serverid, effectiveJavaOptions, ram) {
     if(!Object.prototype.hasOwnProperty.call(config.javaConfig, serverid)) {
         config.javaConfig[serverid] = defaultJavaConfig(effectiveJavaOptions, ram)
     }
+    // LastShot (2026-11-29): уже сохранённые «идиотские» значения памяти исправить и в самом config.json (геттеры приводят их к безопасному
+    // диапазону; без этого файл хранил бы старое, а экран настроек и запуск брали бы исправленное).
+    const jc = config.javaConfig[serverid]
+    const fixedMax = exports.getMaxRAM(serverid)
+    const fixedMin = exports.getMinRAM(serverid)
+    if(jc.maxRAM !== fixedMax || jc.minRAM !== fixedMin) {
+        logger.info(`Память приведена к безопасной: -Xmx ${jc.maxRAM} -> ${fixedMax}, -Xms ${jc.minRAM} -> ${fixedMin}`)
+        jc.maxRAM = fixedMax
+        jc.minRAM = fixedMin
+    }
 }
 
 /**
