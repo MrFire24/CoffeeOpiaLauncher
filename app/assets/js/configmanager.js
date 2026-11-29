@@ -53,10 +53,29 @@ exports.getAbsoluteMinRAM = function(ram){
     }
 }
 
+/*
+ * LastShot (2026-11-29): потолок памяти игры. Вне кучи Java сборке нужно много: драйвер видеокарты, Voxy (видеопамять на 6 ГБ картах
+ * уходит в ОЗУ), нативный код модов, система и браузер. Игрок с 16 ГБ и -Xmx8G/-Xms6G сидел на 0.1–0.3 ГБ свободной ОЗУ с подкачкой
+ * и зависаниями. Запас = max(4 ГБ, 37.5% ОЗУ), куча не больше 16 ГБ (больше — только длиннее сборки мусора), не меньше минимума.
+ * 8 ГБ ОЗУ -> 4, 12 -> 7, 16 -> 10, 24 -> 15, 32 -> 16.
+ */
+const RAM_HARD_CAP_GB = 16
+const RAM_RESERVE_MIN_GB = 4
+const RAM_RESERVE_SHARE = 0.375
+
 exports.getAbsoluteMaxRAM = function(_ram){
-    const mem = os.totalmem()
-    const gT16 = mem-(16*1073741824)
-    return Math.floor((mem-(gT16 > 0 ? (Number.parseInt(gT16/8) + (16*1073741824)/4) : mem/4))/1073741824)
+    const memGB = os.totalmem()/1073741824
+    const reserve = Math.max(RAM_RESERVE_MIN_GB, memGB*RAM_RESERVE_SHARE)
+    const max = Math.min(RAM_HARD_CAP_GB, Math.floor(memGB - reserve))
+    return Math.max(exports.getAbsoluteMinRAM(_ram), max)
+}
+
+/** '8G' / '8192M' -> МБ; непонятная строка -> null. */
+function ramToMB(value){
+    const m = /^\s*(\d+(?:\.\d+)?)\s*([GM])\s*$/i.exec(String(value ?? ''))
+    if(m == null) return null
+    const n = Number.parseFloat(m[1])
+    return m[2].toUpperCase() === 'G' ? Math.round(n*1024) : Math.round(n)
 }
 
 function resolveSelectedRAM(ram) {
@@ -566,7 +585,13 @@ exports.ensureJavaConfig = function(serverid, effectiveJavaOptions, ram) {
  * @returns {string} The minimum amount of memory for JVM initialization.
  */
 exports.getMinRAM = function(serverid){
-    return config.javaConfig[serverid].minRAM
+    const raw = config.javaConfig[serverid].minRAM
+    const mb = ramToMB(raw)
+    const maxMB = ramToMB(exports.getMaxRAM(serverid))
+    if(mb == null || maxMB == null) return raw
+    // LastShot: -Xms не выше абсолютного минимума (3 ГБ при ОЗУ от 6 ГБ, иначе 2 — он же низ ползунка) и не выше -Xmx:
+    // куча растёт сама, а большой -Xms сразу и навсегда забирает память у системы (игрок 11-25: -Xms6G на 16 ГБ).
+    return `${Math.max(512, Math.min(mb, exports.getAbsoluteMinRAM()*1024, maxMB))}M`
 }
 
 /**
@@ -590,7 +615,13 @@ exports.setMinRAM = function(serverid, minRAM){
  * @returns {string} The maximum amount of memory for JVM initialization.
  */
 exports.getMaxRAM = function(serverid){
-    return config.javaConfig[serverid].maxRAM
+    const raw = config.javaConfig[serverid].maxRAM
+    const mb = ramToMB(raw)
+    if(mb == null) return raw
+    // LastShot: и старые сохранённые значения приводим к безопасному диапазону (см. getAbsoluteMaxRAM)
+    const cap = exports.getAbsoluteMaxRAM()*1024
+    const floor = exports.getAbsoluteMinRAM()*1024
+    return `${Math.max(floor, Math.min(mb, cap))}M`
 }
 
 /**
