@@ -54,20 +54,14 @@ exports.getAbsoluteMinRAM = function(ram){
 }
 
 /*
- * LastShot (2026-11-29): потолок памяти игры. Вне кучи Java сборке нужно много: драйвер видеокарты, Voxy (видеопамять на 6 ГБ картах
- * уходит в ОЗУ), нативный код модов, система и браузер. Игрок с 16 ГБ и -Xmx8G/-Xms6G сидел на 0.1–0.3 ГБ свободной ОЗУ с подкачкой
- * и зависаниями. Запас = max(4 ГБ, 37.5% ОЗУ), куча не больше 16 ГБ (больше — только длиннее сборки мусора), не меньше минимума.
- * 8 ГБ ОЗУ -> 4, 12 -> 7, 16 -> 10, 24 -> 15, 32 -> 16.
+ * LastShot (2026-11-29, юзер): потолок памяти игры — 75% ОЗУ (8 ГБ -> 6, 16 -> 12, 32 -> 24). Лучше рискнуть нехваткой ОЗУ, чем не запуститься
+ * с малой кучей; потолок только не даёт выставить больше. Не меньше абсолютного минимума.
  */
-const RAM_HARD_CAP_GB = 16
-const RAM_RESERVE_MIN_GB = 4
-const RAM_RESERVE_SHARE = 0.375
+const RAM_MAX_SHARE = 0.75
 
 exports.getAbsoluteMaxRAM = function(_ram){
     const memGB = os.totalmem()/1073741824
-    const reserve = Math.max(RAM_RESERVE_MIN_GB, memGB*RAM_RESERVE_SHARE)
-    const max = Math.min(RAM_HARD_CAP_GB, Math.floor(memGB - reserve))
-    return Math.max(exports.getAbsoluteMinRAM(_ram), max)
+    return Math.max(exports.getAbsoluteMinRAM(_ram), Math.floor(memGB*RAM_MAX_SHARE))
 }
 
 /** '8G' / '8192M' -> МБ; непонятная строка -> null. */
