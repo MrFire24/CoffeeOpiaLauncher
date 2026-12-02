@@ -366,7 +366,7 @@ function explainDownloadError(err){
     const hay = (raw + ' ' + ((err && err.code) || '')).toLowerCase()
 
     let msg
-    if(/aborted|econnreset|etimedout|enotfound|eai_again|socket hang up|econnrefused|timed out|z_data_error|incorrect header|unexpected end|getaddrinfo|read error/.test(hay)){
+    if(/aborted|econnreset|etimedout|enotfound|eai_again|socket hang up|econnrefused|timed out|z_data_error|incorrect header|unexpected end|getaddrinfo|read error|response code 5\d\d|http response 5\d\d|service unavailable|bad gateway|gateway time-?out/.test(hay)){
         // Network / connection to the file host failed or was severed.
         msg = 'Не удалось скачать файлы сборки — сервер файлов недоступен или соединение обрывается.<br><br>Проверь интернет и попробуй <b>без VPN</b> (файлы лежат на российском хостинге — с зарубежным VPN бывает медленнее и рвётся), затем нажми «Играть» ещё раз.'
     } else if(/enospc|no space|not enough space/.test(hay)){
@@ -577,7 +577,8 @@ async function dlAsync(login = true) {
         DistroAPI.isDevMode()
     )
 
-    fullRepairModule.spawnReceiver()
+    // LastShot: the downloader falls over to the next mirror per file (patched helios DownloadEngine reads this list).
+    fullRepairModule.spawnReceiver({ LASTSHOT_MIRRORS: JSON.stringify(require('./assets/js/distromanager').mirrorOrder()) })
 
     fullRepairModule.childProcess.on('error', (err) => {
         loggerLaunchSuite.error('Error during launch', err)
@@ -616,6 +617,8 @@ async function dlAsync(login = true) {
             setDownloadPercentage(100)
         } catch(err) {
             loggerLaunchSuite.error('Error during file download.')
+            // next "Play" starts from the other mirror (the downloader already tried each one per file)
+            require('./assets/js/distromanager').markCurrentMirrorBad()
             showLaunchFailure(Lang.queryJS('landing.dlAsync.errorDuringFileDownloadTitle'), explainDownloadError(err))
             return
         }

@@ -12,24 +12,154 @@ index d2d927f..dba9a47 100644
          else if ((0, MojangUtils_1.mcVersionAtLeast)('1.17', this.rawServer.minecraftVersion)) {
              return ['>=17.x', 17];
 diff --git a/node_modules/helios-core/dist/dl/DownloadEngine.js b/node_modules/helios-core/dist/dl/DownloadEngine.js
-index 922cd1a..9a5b6de 100644
+index 922cd1a..8af3173 100644
 --- a/node_modules/helios-core/dist/dl/DownloadEngine.js
 +++ b/node_modules/helios-core/dist/dl/DownloadEngine.js
-@@ -82,7 +82,7 @@ async function downloadFile(url, path, onProgress) {
-             log.debug(`Retry attempt #${retryCount} for ${url}.`);
-         }
+@@ -64,67 +64,107 @@ async function downloadQueue(assets, onProgress) {
+     await Promise.all(promises);
+     return receivedTotals;
+ }
++// LastShot 2026-12-02: per-file MIRROR FAILOVER. The launcher passes LASTSHOT_MIRRORS (JSON array of mirror base URLs,
++// preferred first) to this receiver process. Before: a file whose mirror answered 503 / stalled was retried up to 10 times
++// on the SAME host (progress bar jumping back = "downloads in a circle"), and an HTTP 5xx was not retried at all.
++// Now: transient failure -> retry with backoff, after 2 failures (or a 403/404) -> the same file from the next mirror;
++// a mirror that delivered a file after the preferred one failed becomes preferred for the files that follow.
++let MIRRORS = [];
++try {
++    MIRRORS = JSON.parse(process.env.LASTSHOT_MIRRORS || '[]').filter(b => typeof b === 'string' && b.length > 0);
++}
++catch (_e) {
++    MIRRORS = [];
++}
++let preferredMirror = 0;
++function splitMirror(url) {
++    for (let i = 0; i < MIRRORS.length; i++) {
++        if (url.startsWith(MIRRORS[i] + '/')) {
++            return { rest: url.slice(MIRRORS[i].length) };
++        }
++    }
++    return null;
++}
+ async function downloadFile(url, path, onProgress) {
+     await (0, fs_extra_1.ensureDir)((0, path_1.dirname)(path));
+-    const MAX_RETRIES = 10;
+-    let fileWriterStream = null; // The write stream.
+-    let retryCount = 0; // The number of retries attempted.
+-    let error = null; // The caught error.
+-    let retry = false; // Should we retry.
+-    let rethrow = false; // Should we throw an error.
+-    // Got's streaming retry API is nonexistant and their "example" is egregious.
+-    // To use their "api" you need to commit yourself to recursive callback hell.
+-    // No thank you, I prefer this simpler, non error-prone logic.
+-    do {
+-        retry = false;
+-        rethrow = false;
+-        if (retryCount > 0) {
+-            log.debug(`Retry attempt #${retryCount} for ${url}.`);
+-        }
++    const ATTEMPTS_PER_MIRROR = 2;
++    const split = splitMirror(url);
++    const mirrorCount = split ? MIRRORS.length : 1;
++    const MAX_ATTEMPTS = split ? ATTEMPTS_PER_MIRROR * mirrorCount * 3 : 11;
++    let mirrorIdx = split ? preferredMirror : 0;
++    let failsHere = 0; // failures on the current mirror
++    let switched = false; // this file already left the mirror it started on
++    let attempt = 0;
++    let lastError = null;
++    for (;;) {
++        const target = split ? MIRRORS[mirrorIdx] + split.rest : url;
++        let fileWriterStream = null;
          try {
 -            const downloadStream = got_1.default.stream(url);
-+            const downloadStream = got_1.default.stream(url, { decompress: !/twcstorage\.ru/.test(url), timeout: { socket: 30000 } });
++            const downloadStream = got_1.default.stream(target, { decompress: !/twcstorage\.ru/.test(target), timeout: { socket: 30000 } });
              fileWriterStream = (0, fs_1.createWriteStream)(path);
              if (onProgress) {
                  downloadStream.on('downloadProgress', (progress) => onProgress(progress));
-@@ -122,7 +122,7 @@ async function downloadFile(url, path, onProgress) {
- function retryableError(error) {
-     if (error instanceof got_1.RequestError) {
-         // error.name === 'RequestError' means server did not respond.
--        return error.name === 'RequestError' || error instanceof got_1.ReadError && error.code === 'ECONNRESET';
-+        return error.name === 'RequestError' || error.name === 'TimeoutError' || error instanceof got_1.ReadError && error.code === 'ECONNRESET';
+             }
+             await (0, promises_1.pipeline)(downloadStream, fileWriterStream);
++            if (split && switched && mirrorIdx !== preferredMirror) {
++                preferredMirror = mirrorIdx;
++                log.warn(`Mirror ${MIRRORS[mirrorIdx]} delivered after a failure elsewhere - it is now preferred.`);
++            }
++            return;
+         }
+         catch (err) {
+-            error = err;
+-            retryCount++;
+-            rethrow = true;
+-            // For now, only retry timeouts.
+-            retry = retryCount <= MAX_RETRIES && retryableError(error);
++            lastError = err;
++            attempt++;
+             if (fileWriterStream) {
+                 fileWriterStream.destroy();
+             }
+-            if (onProgress && retry) {
+-                // Reset progress on this asset. since we're going to retry.
++            let kind = failureKind(err);
++            if (kind === 'switch' && mirrorCount < 2) {
++                kind = 'fatal';
++            }
++            if (kind === 'fatal' || attempt >= MAX_ATTEMPTS) {
++                break;
++            }
++            if (onProgress) {
++                // Reset progress on this asset, since we're going to retry.
+                 onProgress({ transferred: 0, percent: 0, total: 0 });
+             }
+-            if (retry) {
+-                // Wait one second before retrying.
+-                // This can become an exponential backoff, but I see no need for that right now.
+-                await (0, NodeUtil_1.sleep)(1000);
++            failsHere++;
++            let delay = Math.min(1000 * 2 ** (failsHere - 1), 8000);
++            if (split && mirrorCount > 1 && (kind === 'switch' || failsHere >= ATTEMPTS_PER_MIRROR)) {
++                mirrorIdx = (mirrorIdx + 1) % mirrorCount;
++                failsHere = 0;
++                switched = true;
++                delay = 500;
+             }
++            log.warn(`Download failed (${describeError(err)}), attempt ${attempt}/${MAX_ATTEMPTS}: ${target}`);
++            await (0, NodeUtil_1.sleep)(delay);
+         }
+-    } while (retry);
+-    if (rethrow && error) {
+-        if (retryCount > MAX_RETRIES) {
+-            log.error(`Maximum retries attempted for ${url}. Rethrowing exception.`);
++    }
++    log.error(`Giving up on ${url} after ${attempt} attempt(s): ${describeError(lastError)}`);
++    throw lastError;
++}
++/** 'retry' = transient (network, timeout, 408/425/429/5xx); 'switch' = this host lacks the file (403/404/410); 'fatal' = other. */
++function failureKind(error) {
++    if (error instanceof got_1.HTTPError) {
++        const code = error.response?.statusCode ?? 0;
++        if (code === 408 || code === 425 || code === 429 || code >= 500) {
++            return 'retry';
+         }
+-        else {
+-            log.error(`Unknown or unretryable exception thrown during request to ${url}. Rethrowing exception.`);
++        if (code === 403 || code === 404 || code === 410) {
++            return 'switch';
+         }
+-        throw error;
++        return 'fatal';
      }
-     else {
-         return false;
+-}
+-function retryableError(error) {
+     if (error instanceof got_1.RequestError) {
+-        // error.name === 'RequestError' means server did not respond.
+-        return error.name === 'RequestError' || error instanceof got_1.ReadError && error.code === 'ECONNRESET';
++        // RequestError = no response; TimeoutError = stalled; ReadError = connection cut / broken body mid-transfer.
++        return (error.name === 'RequestError' || error.name === 'TimeoutError' || error instanceof got_1.ReadError) ? 'retry' : 'fatal';
+     }
+-    else {
+-        return false;
++    return 'fatal';
++}
++function describeError(error) {
++    if (error instanceof got_1.HTTPError) {
++        return `HTTP ${error.response?.statusCode}`;
+     }
++    return (error && (error.code || error.name || error.message)) || String(error);
+ }

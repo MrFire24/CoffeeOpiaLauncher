@@ -134,12 +134,13 @@ function baseOf(indexUrl) {
     return indexUrl.replace(/\/[^/]*$/, '')
 }
 
-/** All artifact URLs of the distribution (modules and sub-modules). */
+/** All non-empty artifact URLs of the distribution (modules and sub-modules). */
 function artifactUrls(data) {
     const out = []
     const walk = (mods) => {
         for (const m of (mods || [])) {
-            if (m?.artifact?.url) out.push(m.artifact.url)
+            // a 0-byte file can't answer "bytes=0-0" (S3 says 416) — not a sign of a dead mirror, so never probe it
+            if (m?.artifact?.url && m.artifact.size !== 0) out.push(m.artifact.url)
             walk(m.subModules)
         }
     }
@@ -153,17 +154,28 @@ async function probeMirror(data) {
     if (urls.length === 0) return true
     const picks = [...new Set([urls[0], urls[Math.floor(urls.length / 2)], urls[urls.length - 1]])]
     try {
-        await Promise.all(picks.map(url => got.get(url, {
+        const res = await Promise.all(picks.map(url => got.get(url, {
             responseType: 'buffer',
             decompress: false,
             headers: { range: 'bytes=0-0', 'accept-encoding': 'identity' },
             timeout: { request: 8000 },
-            retry: { limit: 0 }
+            retry: { limit: 0 },
+            throwHttpErrors: false
         })))
-        return true
+        return res.every(r => r.statusCode < 400 || r.statusCode === 416)
     } catch (_e) {
         return false
     }
+}
+
+/**
+ * Mirror bases for the download process (LASTSHOT_MIRRORS): the one the distribution came from first, then the other
+ * healthy ones, then the ones that failed this session. The downloader falls over to the next one per file.
+ */
+exports.mirrorOrder = function () {
+    const bases = exports.REMOTE_DISTRO_URLS.map(baseOf)
+    const rank = b => (b === exports.currentMirror ? 0 : badMirrors.has(b) ? 2 : 1)
+    return bases.map((b, i) => [b, i]).sort((x, y) => rank(x[0]) - rank(y[0]) || x[1] - y[1]).map(x => x[0])
 }
 
 /**
