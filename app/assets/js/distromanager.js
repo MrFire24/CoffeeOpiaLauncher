@@ -92,18 +92,90 @@ api.pullRemote = async function () {
         }
         return JSON.parse(text)
     }
+    // LastShot 2026-12-02: a mirror that serves its INDEX is not necessarily serving FILES (Timeweb 12-02: index 200,
+    // half the jars 503/timeouts -> helios retried each file and the player saw an endless download). So a mirror is
+    // accepted only if a few real artifacts answer too; mirrors that failed this session (probe or download) go last.
     for (let round = 1; round <= MAX_ROUNDS; round++) {
-        try {
-            // Promise.any resolves with the first mirror that succeeds; it only
-            // rejects (AggregateError) if EVERY mirror failed this round.
-            const data = await Promise.any(exports.REMOTE_DISTRO_URLS.map(fetchMirror))
+        const urls = exports.REMOTE_DISTRO_URLS.filter(u => !badMirrors.has(baseOf(u)))
+            .concat(exports.REMOTE_DISTRO_URLS.filter(u => badMirrors.has(baseOf(u))))
+        const pending = new Map(urls.map(u => [u, fetchMirror(u).then(data => ({ u, data }), () => ({ u, data: null }))]))
+        let fallback = null
+        while (pending.size > 0) {
+            const { u, data } = await Promise.race(pending.values())
+            pending.delete(u)
+            if (data == null) continue
+            if (fallback == null) fallback = { u, data }
+            if (badMirrors.has(baseOf(u))) continue
+            if (await probeMirror(data)) {
+                exports.distroSource = 'remote'
+                exports.currentMirror = baseOf(u)
+                return { data }
+            }
+            logger.warn(`Зеркало ${baseOf(u)} отдаёт список, но не файлы — пробую другое.`)
+            badMirrors.add(baseOf(u))
+        }
+        if (fallback != null) {
+            // every reachable mirror failed the probe — take the first index anyway (as before) rather than nothing
             exports.distroSource = 'remote'
-            return { data }
-        } catch (_e) {
-            // all mirrors failed this round — retry, then fall through to cache
+            exports.currentMirror = baseOf(fallback.u)
+            return { data: fallback.data }
         }
     }
     return { data: null }
+}
+
+// ---- Mirror health (LastShot 2026-12-02) ----
+const logger = require('helios-core').LoggerUtil.getLogger('DistroMirrors')
+/** Mirror bases that failed this session (probe or a real download) — tried last. */
+const badMirrors = new Set()
+/** Base URL of the mirror the current distribution came from. */
+exports.currentMirror = null
+function baseOf(indexUrl) {
+    return indexUrl.replace(/\/[^/]*$/, '')
+}
+
+/** All artifact URLs of the distribution (modules and sub-modules). */
+function artifactUrls(data) {
+    const out = []
+    const walk = (mods) => {
+        for (const m of (mods || [])) {
+            if (m?.artifact?.url) out.push(m.artifact.url)
+            walk(m.subModules)
+        }
+    }
+    for (const s of (data?.servers || [])) walk(s.modules)
+    return out
+}
+
+/** A few real files (first, middle, last) answer a 1-byte ranged GET within a short timeout. */
+async function probeMirror(data) {
+    const urls = artifactUrls(data)
+    if (urls.length === 0) return true
+    const picks = [...new Set([urls[0], urls[Math.floor(urls.length / 2)], urls[urls.length - 1]])]
+    try {
+        await Promise.all(picks.map(url => got.get(url, {
+            responseType: 'buffer',
+            decompress: false,
+            headers: { range: 'bytes=0-0', 'accept-encoding': 'identity' },
+            timeout: { request: 8000 },
+            retry: { limit: 0 }
+        })))
+        return true
+    } catch (_e) {
+        return false
+    }
+}
+
+/**
+ * Mark the mirror the current distribution came from as bad (a download from it failed).
+ * @returns {boolean} true if another mirror is left to try.
+ */
+exports.markCurrentMirrorBad = function () {
+    if (exports.currentMirror != null) {
+        badMirrors.add(exports.currentMirror)
+        logger.warn(`Загрузка с зеркала ${exports.currentMirror} не удалась — оно уходит в конец списка.`)
+    }
+    return exports.REMOTE_DISTRO_URLS.some(u => !badMirrors.has(baseOf(u)))
 }
 
 // Last-resort fallback: a distribution shipped INSIDE the launcher
