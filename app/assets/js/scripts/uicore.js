@@ -41,6 +41,38 @@ let updateCheckListener
 // uibinder.showFatalStartupError reads this to show "update & restart" / the status / re-check (see there).
 let launcherUpdateState = null // null | 'checking' | 'available' | 'downloaded' | 'none' | 'error'
 let launcherUpdateInfo = null
+// LastShot 2026-12-04 (юзер: «не нужно скачивать обнову раньше, чем пользователь захочет, главное вовремя показать, что она
+// есть, до того как он нажмёт „Начать“»): autoDownload = false (index.js). A found update lights the landing button at once;
+// the click downloads it and installs+restarts as soon as it is downloaded.
+let launcherUpdateInstallRequested = false
+
+/** Landing "update" button: text, enabled, click handler (null keeps the old one). */
+function setLandingUpdateButton(text, enabled, handler = null){
+    const b = document.getElementById('landingUpdateNow')
+    if(b == null) return
+    b.style.display = ''
+    b.textContent = text
+    b.disabled = !enabled
+    b.style.cursor = enabled ? 'pointer' : 'default'
+    if(handler != null) b.onclick = handler
+}
+
+/** The player asked for the launcher update: download it (or install if already downloaded), then restart. */
+function requestLauncherUpdate(){
+    if(isDev || launcherUpdateInstallRequested) return // already downloading — a second click must not start another
+    if(launcherUpdateState === 'downloaded'){
+        ipcRenderer.send('autoUpdateAction', 'installUpdateNow')
+        return
+    }
+    if(process.platform === 'darwin' && launcherUpdateInfo?.darwindownload){
+        shell.openExternal(launcherUpdateInfo.darwindownload)
+        return
+    }
+    launcherUpdateInstallRequested = true
+    setLandingUpdateButton('⏳ Скачиваю обновление лаунчера…', false)
+    settingsUpdateButtonStatus(Lang.queryJS('settings.updates.downloadingButton'), true)
+    ipcRenderer.send('autoUpdateAction', 'downloadUpdate')
+}
 if(!isDev){
     ipcRenderer.on('autoUpdateNotification', (event, arg, info) => {
         if(arg === 'checking-for-update') launcherUpdateState = 'checking'
@@ -51,6 +83,7 @@ if(!isDev){
         switch(arg){
             case 'checking-for-update':
                 loggerAutoUpdater.info('Checking for update..')
+                if(launcherUpdateInstallRequested) break // 30-min re-check during our download — keep its status
                 settingsUpdateButtonStatus(Lang.queryJS('uicore.autoUpdate.checkingForUpdateButton'), true)
                 updateFatalErrorStatus(Lang.queryJS('uicore.autoUpdate.fatalCheckingStatus'))
                 break
@@ -59,11 +92,16 @@ if(!isDev){
 
                 if(process.platform === 'darwin'){
                     info.darwindownload = `https://github.com/MrFire24/CoffeeOpiaLauncher/releases/download/v${info.version}/LastShot-setup-${info.version}-${process.arch === 'arm64' ? 'arm64' : 'x64'}.dmg`
-                    showUpdateUI(info)
+                    launcherUpdateInfo = info
                 }
-
+                showUpdateUI(info)
+                if(launcherUpdateInstallRequested){
+                    // the 30-min re-check while our download runs — keep the "downloading" state
+                    break
+                }
                 populateSettingsUpdateInformation(info)
-                updateFatalErrorStatus(Lang.queryJS('uicore.autoUpdate.fatalDownloadingStatus', { version: info.version }))
+                setLandingUpdateButton(`🔄 Доступно обновление лаунчера v${info.version} — обновить`, true, requestLauncherUpdate)
+                showFatalUpdateAvailable(info)
                 break
             case 'update-downloaded':
                 loggerAutoUpdater.info('Update ' + info.version + ' ready to be installed.')
@@ -73,22 +111,19 @@ if(!isDev){
                     }
                 })
                 showUpdateUI(info)
-                // Light up the prominent landing "update & restart" button (one-click apply).
-                {
-                    const _ub = document.getElementById('landingUpdateNow')
-                    if(_ub){
-                        _ub.style.display = ''
-                        _ub.textContent = `🔄 Обновить до v${info.version} и перезапустить`
-                        _ub.onclick = () => { if(!isDev){ ipcRenderer.send('autoUpdateAction', 'installUpdateNow') } }
-                    }
+                if(launcherUpdateInstallRequested){
+                    // the player already chose to update — install and restart right away
+                    setLandingUpdateButton('⏳ Устанавливаю обновление и перезапускаю…', false)
+                    ipcRenderer.send('autoUpdateAction', 'installUpdateNow')
+                    break
                 }
-                // If the distro index failed, the main UI never loaded — turn the
-                // dead-end fatal overlay into a one-click "update & restart" instead.
+                setLandingUpdateButton(`🔄 Обновить до v${info.version} и перезапустить`, true, requestLauncherUpdate)
                 showFatalUpdateReady(info)
                 break
             case 'download-progress':
                 loggerAutoUpdater.info(`Downloading update.. ${Math.round(info.percent)}%`)
                 settingsUpdateButtonStatus(`Загрузка.. ${Math.round(info.percent)}%`, true)
+                setLandingUpdateButton(`⏳ Скачиваю обновление лаунчера… ${Math.round(info.percent)}%`, false)
                 updateFatalErrorStatus(Lang.queryJS('uicore.autoUpdate.fatalProgressStatus', { percent: Math.round(info.percent) }))
                 break
             case 'update-not-available':
@@ -103,6 +138,16 @@ if(!isDev){
                 ipcRenderer.send('autoUpdateAction', 'checkForUpdate')
                 break
             case 'realerror':
+                if(launcherUpdateInstallRequested){
+                    // our download failed — let the player retry instead of a dead "downloading" button
+                    launcherUpdateInstallRequested = false
+                    launcherUpdateState = 'available'
+                    loggerAutoUpdater.error('Launcher update download failed', info)
+                    setLandingUpdateButton('⚠ Не удалось скачать обновление лаунчера — повторить', true, requestLauncherUpdate)
+                    if(launcherUpdateInfo != null) populateSettingsUpdateInformation(launcherUpdateInfo)
+                    updateFatalErrorStatus(Lang.queryJS('uicore.autoUpdate.fatalUpdateErrorStatus'))
+                    break
+                }
                 if(info != null && info.code != null){
                     if(info.code === 'ERR_UPDATER_INVALID_RELEASE_FEED'){
                         loggerAutoUpdater.info('No suitable releases found.')

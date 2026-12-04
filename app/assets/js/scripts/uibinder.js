@@ -179,7 +179,7 @@ function showFatalStartupError(){
                 if(launcherUpdateState === 'downloaded' && launcherUpdateInfo != null){
                     showFatalUpdateReady(launcherUpdateInfo)
                 } else if(launcherUpdateState === 'available' && launcherUpdateInfo != null){
-                    updateFatalErrorStatus(Lang.queryJS('uicore.autoUpdate.fatalDownloadingStatus', { version: launcherUpdateInfo.version }))
+                    showFatalUpdateAvailable(launcherUpdateInfo)
                 } else if(launcherUpdateState === 'none' || launcherUpdateState === 'error'){
                     loggerAutoUpdater.info('Distribution unreachable — checking for a launcher update again.')
                     ipcRenderer.send('autoUpdateAction', 'checkForUpdate')
@@ -204,6 +204,33 @@ function updateFatalErrorStatus(message){
         return
     }
     document.getElementById('overlayDesc').innerHTML = message
+}
+
+/**
+ * LastShot 2026-12-04: the distribution failed to load and a launcher update was FOUND (not downloaded — autoDownload is
+ * off). Offer it on the fatal overlay; the click downloads, progress goes to the description, then install + restart.
+ *
+ * @param {Object} info electron-updater update info (expects .version).
+ */
+function showFatalUpdateAvailable(info){
+    if(!fatalStartupError){
+        return
+    }
+    setOverlayContent(
+        `Есть обновление лаунчера v${info.version}`,
+        'Список сборки сейчас не загружается, а новая версия лаунчера может это исправить.',
+        'Скачать и перезапустить',
+        Lang.queryJS('uibinder.startup.closeButton')
+    )
+    setOverlayHandler(() => {
+        requestLauncherUpdate()
+        updateFatalErrorStatus(Lang.queryJS('uicore.autoUpdate.fatalDownloadingStatus', { version: info.version }))
+    })
+    setDismissHandler(() => {
+        const window = remote.getCurrentWindow()
+        window.close()
+    })
+    toggleOverlay(true, true)
 }
 
 /**

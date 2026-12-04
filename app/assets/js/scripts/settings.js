@@ -1562,7 +1562,8 @@ function populateSettingsUpdateInformation(data){
                 shell.openExternal(data.darwindownload)
             })
         } else {
-            settingsUpdateButtonStatus(Lang.queryJS('settings.updates.downloadingButton'), true)
+            // LastShot: no auto-download — the player starts it (requestLauncherUpdate in uicore)
+            settingsUpdateButtonStatus('Скачать и установить', false, () => requestLauncherUpdate())
         }
     } else {
         settingsUpdateTitle.innerHTML = Lang.queryJS('settings.updates.latestVersionTitle')
