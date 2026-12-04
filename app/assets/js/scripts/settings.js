@@ -1164,26 +1164,51 @@ const settingsFontSizeLabel   = document.getElementById('settingsFontSizeLabel')
 //     settingsFontSizeLabel.innerHTML = (value * 100).toFixed(0)  + '%'
 // }
 
+/*
+ * LastShot 2026-12-04 (юзер: «чтобы ползунки физически нельзя было поставить в плохое положение и чтобы предупреждало при
+ * сомнительной настройке»). Границы ползунков = границы, которые применит запуск (configmanager getMaxRAM/getMinRAM):
+ * максимум в [абсолютный минимум, 75% ОЗУ], минимум не выше максимума (двигается вместе с ним). Цвет каждого ползунка —
+ * риск ИМЕННО его значения, причина — текстом под ползунками.
+ */
+const MEMORY_WARN_COLORS = [null, '#e8e18b', '#e86060']
+function evaluateMemorySettings(){
+    const total = os.totalmem()/1073741824
+    const maxV = Number(settingsMaxRAMRange.getAttribute('value'))
+    const minV = Number(settingsMinRAMRange.getAttribute('value'))
+    const left = total - maxV
+    let maxLevel = 0
+    let minLevel = 0
+    const notes = []
+    if(maxV < 4){
+        maxLevel = 2
+        notes.push([2, `Максимум ${maxV.toFixed(1)}G — мало для сборки: возможны вылеты из-за нехватки памяти и долгие подвисания. Лучше от 4G.`])
+    }
+    if(left < 4){
+        maxLevel = 2
+        notes.push([2, `Системе, видеодрайверу и Voxy остаётся всего ${left.toFixed(1)}G ОЗУ — компьютер может начать сильно подвисать (подкачка на диск).`])
+    } else if(left < 6){
+        maxLevel = Math.max(maxLevel, 1)
+        notes.push([1, `Системе, видеодрайверу и Voxy остаётся ${left.toFixed(1)}G ОЗУ — с браузером или большой дальностью прорисовки возможны подвисания.`])
+    }
+    if(minV > 4 && minV > maxV/2){
+        minLevel = 1
+        notes.push([1, `Минимум ${minV.toFixed(1)}G игра забирает сразу и не отдаёт до выхода. Обычно хватает 2–4G — память наберётся сама по мере надобности.`])
+    }
+    settingsMaxRAMRange.getElementsByClassName('rangeSliderBar')[0].style.background = MEMORY_WARN_COLORS[maxLevel]
+    settingsMinRAMRange.getElementsByClassName('rangeSliderBar')[0].style.background = MEMORY_WARN_COLORS[minLevel]
+    const warn = document.getElementById('settingsMemoryWarn')
+    if(warn != null){
+        warn.innerHTML = notes.map(([lvl, text]) => `<div style="color:${MEMORY_WARN_COLORS[lvl]}">⚠ ${text}</div>`).join('')
+        warn.style.display = notes.length > 0 ? 'block' : 'none'
+    }
+}
+
 // Bind on change event for min memory container.
 settingsMinRAMRange.onchange = (e) => {
 
     // Current range values
     const sMaxV = Number(settingsMaxRAMRange.getAttribute('value'))
     const sMinV = Number(settingsMinRAMRange.getAttribute('value'))
-
-    // Get reference to range bar.
-    const bar = e.target.getElementsByClassName('rangeSliderBar')[0]
-    // Calculate effective total memory.
-    const max = os.totalmem()/1073741824
-
-    // Change range bar color based on the selected value.
-    if(sMinV >= max/2){
-        bar.style.background = '#e86060'
-    } else if(sMinV >= max/4) {
-        bar.style.background = '#e8e18b'
-    } else {
-        bar.style.background = null
-    }
 
     // Increase maximum memory if the minimum exceeds its value.
     if(sMaxV < sMinV){
@@ -1195,6 +1220,7 @@ settingsMinRAMRange.onchange = (e) => {
 
     // Update label
     settingsMinRAMLabel.innerHTML = sMinV.toFixed(1) + 'G'
+    evaluateMemorySettings()
 }
 
 // Bind on change event for max memory container.
@@ -1202,20 +1228,6 @@ settingsMaxRAMRange.onchange = (e) => {
     // Current range values
     const sMaxV = Number(settingsMaxRAMRange.getAttribute('value'))
     const sMinV = Number(settingsMinRAMRange.getAttribute('value'))
-
-    // Get reference to range bar.
-    const bar = e.target.getElementsByClassName('rangeSliderBar')[0]
-    // Calculate effective total memory.
-    const max = os.totalmem()/1073741824
-
-    // Change range bar color based on the selected value.
-    if(sMaxV >= max/2){
-        bar.style.background = '#e86060'
-    } else if(sMaxV >= max/4) {
-        bar.style.background = '#e8e18b'
-    } else {
-        bar.style.background = null
-    }
 
     // Decrease the minimum memory if the maximum value is less.
     if(sMaxV < sMinV){
@@ -1225,6 +1237,7 @@ settingsMaxRAMRange.onchange = (e) => {
         settingsMinRAMLabel.innerHTML = sMaxV.toFixed(1) + 'G'
     }
     settingsMaxRAMLabel.innerHTML = sMaxV.toFixed(1) + 'G'
+    evaluateMemorySettings()
 }
 
 /**
