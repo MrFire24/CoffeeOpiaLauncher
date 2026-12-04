@@ -37,8 +37,17 @@ webFrame.setVisualZoomLevelLimits(1, 1)
 
 // Initialize auto updates in production environments.
 let updateCheckListener
+// LastShot 2026-12-04: the check now starts at page load, so it can finish BEFORE the fatal-startup overlay exists;
+// uibinder.showFatalStartupError reads this to show "update & restart" / the status / re-check (see there).
+let launcherUpdateState = null // null | 'checking' | 'available' | 'downloaded' | 'none' | 'error'
+let launcherUpdateInfo = null
 if(!isDev){
     ipcRenderer.on('autoUpdateNotification', (event, arg, info) => {
+        if(arg === 'checking-for-update') launcherUpdateState = 'checking'
+        else if(arg === 'update-available'){ launcherUpdateState = 'available'; launcherUpdateInfo = info }
+        else if(arg === 'update-downloaded'){ launcherUpdateState = 'downloaded'; launcherUpdateInfo = info }
+        else if(arg === 'update-not-available') launcherUpdateState = 'none'
+        else if(arg === 'realerror' && launcherUpdateState !== 'downloaded') launcherUpdateState = 'error'
         switch(arg){
             case 'checking-for-update':
                 loggerAutoUpdater.info('Checking for update..')

@@ -173,9 +173,20 @@ function showFatalStartupError(){
             // fix (new REMOTE_DISTRO_URL, etc.). If an update downloads, the
             // autoUpdateNotification handler in uicore.js turns THIS overlay into a
             // one-click "update & restart" (see showFatalUpdateReady below).
+            // LastShot 2026-12-04: the check already started at page load and may be done by now — reflect its state
+            // instead of relying on the (now one-time) initAutoUpdater here.
             if(!isDev){
-                loggerAutoUpdater.info('Distribution unreachable — checking for a launcher update anyway.')
-                ipcRenderer.send('autoUpdateAction', 'initAutoUpdater', ConfigManager.getAllowPrerelease())
+                if(launcherUpdateState === 'downloaded' && launcherUpdateInfo != null){
+                    showFatalUpdateReady(launcherUpdateInfo)
+                } else if(launcherUpdateState === 'available' && launcherUpdateInfo != null){
+                    updateFatalErrorStatus(Lang.queryJS('uicore.autoUpdate.fatalDownloadingStatus', { version: launcherUpdateInfo.version }))
+                } else if(launcherUpdateState === 'none' || launcherUpdateState === 'error'){
+                    loggerAutoUpdater.info('Distribution unreachable — checking for a launcher update again.')
+                    ipcRenderer.send('autoUpdateAction', 'checkForUpdate')
+                } else {
+                    // null / 'checking': the startup check is still running and will update this overlay itself
+                    updateFatalErrorStatus(Lang.queryJS('uicore.autoUpdate.fatalCheckingStatus'))
+                }
             }
         })
     }, 750)
