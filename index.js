@@ -53,10 +53,18 @@ function initAutoUpdater(event, data) {
     }) 
 }
 
+let autoUpdaterInitialized = false
+
 // Open channel to listen for update actions.
 ipcMain.on('autoUpdateAction', (event, arg, data) => {
     switch(arg){
         case 'initAutoUpdater':
+            // LastShot: the renderer now asks at startup AND again from showMainUI / the fatal path; initialize once,
+            // otherwise listeners double up and a second 30-min check timer starts.
+            if(autoUpdaterInitialized){
+                break
+            }
+            autoUpdaterInitialized = true
             console.log('Initializing auto updater.')
             initAutoUpdater(event, data)
             event.sender.send('autoUpdateNotification', 'ready')

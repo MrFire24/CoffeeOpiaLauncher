@@ -13,6 +13,17 @@ const { DistroAPI } = require('./assets/js/distromanager')
 let rscShouldLoad = false
 let fatalStartupError = false
 
+// LastShot 2026-12-04: launcher-update check right at startup (as soon as the page's scripts are loaded), not after the
+// distribution index loads — that can take up to ~half a minute when a mirror stalls, and a launcher fix is exactly what
+// a player stuck there needs. The main process initializes the updater once; the later calls in showMainUI / the fatal
+// path are then no-ops (index.js guard), so there is still one check + one 30-min timer.
+if(!isDev){
+    document.addEventListener('DOMContentLoaded', () => {
+        loggerAutoUpdater.info('Initializing at startup..')
+        ipcRenderer.send('autoUpdateAction', 'initAutoUpdater', ConfigManager.getAllowPrerelease())
+    })
+}
+
 // Mapping of each view to their container IDs.
 const VIEWS = {
     landing: '#landingContainer',
