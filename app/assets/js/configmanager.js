@@ -593,9 +593,8 @@ exports.getMinRAM = function(serverid){
     const mb = ramToMB(raw)
     const maxMB = ramToMB(exports.getMaxRAM(serverid))
     if(mb == null || maxMB == null) return raw
-    // LastShot: -Xms не выше абсолютного минимума (3 ГБ при ОЗУ от 6 ГБ, иначе 2 — он же низ ползунка) и не выше -Xmx:
-    // куча растёт сама, а большой -Xms сразу и навсегда забирает память у системы (игрок 11-25: -Xms6G на 16 ГБ).
-    return `${Math.max(512, Math.min(mb, exports.getAbsoluteMinRAM()*1024, maxMB))}M`
+    // LastShot: -Xms только не выше -Xmx (выбор игрока на ползунке уважаем; 1.1.16–1.1.18 резали его до 3 ГБ — юзер 12-04: «минимум тупо ставится на 3»).
+    return `${Math.max(512, Math.min(mb, maxMB))}M`
 }
 
 /**
